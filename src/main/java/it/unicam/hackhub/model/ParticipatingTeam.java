@@ -78,18 +78,14 @@ public class ParticipatingTeam {
         this.disqualified = false;
     }
 
-    public Penalty applyPenalty(int points, String reason, Long reportId) {
-        Penalty penalty = new Penalty(points, reason, LocalDateTime.now(), reportId);
+    public Penalty applyPenalty(int points, String reason, Long reportId, LocalDateTime assignedAt) {
+        Penalty penalty = new Penalty(points, reason, assignedAt, reportId);
         this.penalties.add(penalty);
         return penalty;
     }
 
     public void disqualify() {
         this.disqualified = true;
-    }
-
-    public boolean isDisqualified() {
-        return this.disqualified;
     }
 
     public int getTotalPenaltyPoints() {
@@ -100,9 +96,5 @@ public class ParticipatingTeam {
 
     public int getTeamSize() {
         return this.activeMembers.size();
-    }
-
-    public PayoutAccountRef getPaymentAccountRef() {
-        return this.payoutAccountRef;
     }
 }

@@ -6,9 +6,17 @@
 
 A hackathon management platform for discovering events, building teams, submitting projects and managing evaluation — built with Java and Spring Boot, with a responsive browser UI and a REST API.
 
-**[Getting started](#getting-started) · [Features](#features) · [Architecture](#architecture) · [UML design](#uml-design) · [API](#api-overview) · [Security](#security-notes)**
+**[Try the demo](#try-the-demo-in-one-command) · [Features](#features) · [Architecture](#architecture) · [UML design](#uml-design) · [API](#api-overview) · [Security](#security-notes)**
 
 </div>
+
+![HackHub home page: every hackathon phase with its number of events, and the list of hackathons](docs/screenshots/home.png)
+
+| Results of a closed hackathon | The judge scoring submissions |
+|---|---|
+| ![Final leaderboard with the winning team highlighted](docs/screenshots/results.png) | ![Judge view with score forms for each submission](docs/screenshots/judge.png) |
+| **A participant's workspace** | **On a phone** |
+| ![Team members, invitations and hackathons open for registration](docs/screenshots/workspace.png) | ![Mobile home page](docs/screenshots/mobile.png) |
 
 ---
 
@@ -20,18 +28,18 @@ The backend is implemented as a **modular monolith**. This keeps domain rules an
 
 ## Features
 
-- **Browser UI:** responsive landing page, event discovery, search, filters, pagination, event details, authentication dialogs and public leaderboards for closed events.
+- **Browser UI for every role:** the hackathon lifecycle is the backbone of the interface. Participants create teams, invite teammates, register, submit projects and ask mentors for help; organizers create events, move them through the lifecycle, resolve mentor reports, declare the winner and pay the prize; judges score submissions and publish results; mentors answer support requests and report teams. Responsive, keyboard accessible, with self-hosted fonts and no build step.
 - **Authentication:** participant registration, login, BCrypt password hashing, signed JWT bearer tokens and stateless Spring Security.
 - **Role and ownership checks:** participant and staff permissions, with event-specific authorization enforced in the service layer.
 - **Hackathon lifecycle:** guarded transitions through registration, ready-to-start, running, evaluation and closure.
 - **Teams and invitations:** team creation, invitations, invitation acceptance/rejection and event registration.
 - **Submissions and judging:** project submissions, judge evaluations and safeguards around closing an evaluation phase.
-- **Ranking:** score-based results, penalty handling and configurable tie-breaking strategies.
+- **Ranking:** score-based results, penalty handling and configurable tie-breaking strategies. The winner declaration and the public leaderboard share one ordering, so the declared winner is always ranked first.
 - **Moderation and support:** reports, sanctions, report archiving, support requests, replies and support-call requests.
 - **Audit trail:** records mutating API operations with actor and request context.
 - **Email notifications:** invitation emails can be sent after transaction commit when SMTP is configured.
 - **API documentation:** OpenAPI specification and Swagger UI, including bearer-token authentication support.
-- **Observability:** Spring Boot Actuator health/info endpoints and Micrometer Prometheus metrics.
+- **Observability:** public Spring Boot Actuator health/info endpoints; Micrometer Prometheus metrics restricted to staff accounts.
 - **Database migrations:** PostgreSQL schema migrations managed by Flyway; Hibernate validates the schema in the `postgres` profile.
 - **Developer workflow:** Maven Wrapper, Docker Compose, GitHub Actions CI and CodeQL analysis.
 
@@ -48,7 +56,7 @@ The backend is implemented as a **modular monolith**. This keeps domain rules an
 | Testing | JUnit 5, Spring Boot Test, Testcontainers |
 | Packaging and local infrastructure | Maven Wrapper, Docker, Docker Compose |
 | Automation | GitHub Actions, CodeQL |
-| Frontend | HTML, CSS and vanilla JavaScript, served as Spring Boot static resources |
+| Frontend | HTML, CSS and vanilla JavaScript (no framework, no build step), served as Spring Boot static resources; Bricolage Grotesque and Atkinson Hyperlegible fonts self-hosted under the SIL OFL |
 
 > **Spring Boot 4 note:** the project uses `spring-boot-starter-flyway` to activate Flyway auto-configuration, `flyway-database-postgresql` for PostgreSQL support, and `spring-boot-starter-aspectj` for the audit aspect.
 
@@ -95,6 +103,27 @@ Stop the services with `Ctrl+C`, or run `docker compose down` from another termi
 
 The Compose setup activates the `postgres` profile, runs Flyway migrations and uses Hibernate schema validation. `JWT_SECRET` must be explicitly configured. SMTP settings are optional; email delivery will not work until a mail server is configured.
 
+### Try the demo in one command
+
+The `demo` profile starts the app on an in-memory database already filled with five hackathons, one for each phase, plus teams, submissions, a mentor report and a support request:
+
+```bash
+./mvnw spring-boot:run -Dspring-boot.run.profiles=demo
+```
+
+On Windows: `.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=demo"`. Then open <http://localhost:8080/> and sign in with any of these accounts (password `hackhub-demo-2026`):
+
+| Account | Role | Try this |
+|---|---|---|
+| `organizer@hackhub.dev` | Organizer of every demo event | Resolve the report on *Fintech Night Build*, pay the prize of *Winter Game Jam* |
+| `judge@hackhub.dev` | Judge | Score the remaining submissions of *Accessibility Jam* and publish the results |
+| `mentor@hackhub.dev` | Mentor | Answer the support request on *Fintech Night Build* |
+| `riyadev` | Leader of Pixel Pushers | Submit a project to *Fintech Night Build* |
+| `alexbuilds` | Leader of Night Owls | Invite `jamiecodes` to the team |
+| `jamiecodes` | Participant without a team | Accept an invitation, or create a team and register it for *Campus Climate Hack* |
+
+The demo data exists only in memory and is never loaded in the `postgres` profile.
+
 ### Option B — Run locally with H2
 
 With a JDK 17 or newer installed, run from the project root:
@@ -123,7 +152,19 @@ On Windows PowerShell, run:
 .\mvnw.cmd --batch-mode --no-transfer-progress verify
 ```
 
-The test suite covers token handling, validation, lifecycle rules, frontend access control and PostgreSQL schema creation. The PostgreSQL integration test uses Testcontainers and is skipped when Docker is not available. The GitHub Actions workflow runs Maven verification on pushes and pull requests, then builds the container image.
+The test suite contains:
+
+| Test | What it checks |
+|---|---|
+| `ApiWorkflowIntegrationTest` | A complete hackathon played through the HTTP API: registration, lifecycle, submissions, a mentor report with a point deduction, evaluation, winner declaration, leaderboard and prize payout. It also covers role and ownership checks (401/403), invitations and the error status codes (400/404/409). A controllable clock replaces the system clock, so date-dependent rules are tested without waiting. |
+| `RankingServiceTest` | Every ranking policy, penalties and deterministic ordering on full ties. |
+| `HackathonLifecycleTest` | Allowed and forbidden state transitions, scheduled start/end times and the registration window. |
+| `HackathonValidatorTest` | Cross-field date and prize rules for new hackathons. |
+| `TokenServiceTest` | JWT round trip, weak secrets and unsafe expirations. |
+| `StaticFrontendSecurityTest` | The web UI is public while the API requires authentication. |
+| `PostgresSchemaIntegrationTest` | Flyway migrations against a real PostgreSQL (Testcontainers; skipped when Docker is not available). |
+
+The GitHub Actions workflow runs Maven verification on pushes and pull requests, then builds the container image.
 
 ## Try the API
 
@@ -188,7 +229,14 @@ curl -X POST http://localhost:8080/api/teams \
   -d '{"name":"Weekend Builders"}'
 ```
 
-Use Swagger UI to inspect the current schemas and try event registration, invitations, submissions, evaluations, moderation and support workflows.
+To invite someone to the team, look up the participant by username and use the returned `id`:
+
+```bash
+curl "http://localhost:8080/api/users/search?username=samcodes" -H "Authorization: Bearer $TOKEN"
+curl -X POST http://localhost:8080/api/invitations/invite/<id> -H "Authorization: Bearer $TOKEN"
+```
+
+Use Swagger UI to inspect the current schemas and try event registration, submissions, evaluations, moderation and support workflows.
 
 ## API overview
 
@@ -200,6 +248,9 @@ The principal routes are summarized below. For request bodies, response DTOs and
 | Authentication | `POST /api/auth/login` | Public; rate limited |
 | Authentication | `POST /api/auth/staff/register` | Provisioning key required |
 | Accounts | `GET /api/users/me` | Authenticated |
+| Accounts | `GET /api/users/search?username=` | Participant; returns public profile data only |
+| Teams | `GET /api/teams/mine` | Participant; the caller's team with its members |
+| Hackathons | `GET /api/hackathons/{id}/participation` | Participant; the caller's registration, penalties and submission status |
 | Hackathons | `GET /api/hackathons/search` | Public; filters and pagination |
 | Hackathons | `GET /api/hackathons/{id}` | Public |
 | Hackathons | `GET /api/hackathons/{id}/leaderboard` | Public after event closure |
@@ -219,6 +270,17 @@ The principal routes are summarized below. For request bodies, response DTOs and
 | Support | `/api/hackathons/{id}/support-requests` | Participant to create; staff to review/reply |
 
 Hackathon search supports `nameContains`, `status`, `isOnline`, `startsAfter` and `startsBefore`, plus `page`, `size` and sorting. Page size is capped at 100; supported sort fields are restricted to `id`, `name`, `prize`, `status` and `online`.
+
+Errors are returned as RFC 9457 problem details (`application/problem+json`) with a consistent status code:
+
+| Status | Meaning |
+|---|---|
+| `400 Bad Request` | Invalid input: failed validation, malformed JSON, wrong parameter type |
+| `401 Unauthorized` | Missing, invalid or expired token |
+| `403 Forbidden` | Wrong role, or not the organizer/judge/mentor/member of that specific hackathon or team |
+| `404 Not Found` | Unknown resource or route |
+| `409 Conflict` | A business rule rejected the request, e.g. an invalid lifecycle transition or a duplicate registration |
+| `502 Bad Gateway` | The payout provider rejected a prize payment (the failure is recorded and can be retried) |
 
 ## Architecture
 
@@ -243,22 +305,37 @@ src/main/java/it/unicam/hackhub/
 ├── controller/       REST endpoints
 ├── security/         JWT validation, Spring Security and rate limiting
 ├── service/          Business workflows and orchestration
-├── model/            Entities, enums, value objects and DTOs
+├── model/            Entities, enums, value objects, request DTOs and response views
 ├── repository/       Spring Data persistence interfaces
-├── validators/       Domain-level validation
+├── ranking/          Ranking strategies (one per policy) and the ranking service
+├── validators/       Cross-field validation of new hackathons
+├── exception/        Domain, not-found and forbidden-operation exceptions
 ├── audit/            Audit events and aspect-based logging
 ├── notifications/    Transaction-aware email notifications
-├── config/           API error handling and OpenAPI configuration
+├── config/           Error handling, OpenAPI and clock configuration
 └── utils/
     ├── adapters/     Payment and calendar integration boundaries
     ├── builders/     Hackathon builder
-    ├── facade/       Calendar integration facade and token stores
-    └── strategy/     Ranking and tie-breaking strategies
+    └── facade/       Calendar integration facade and token stores
 
 src/main/resources/
 ├── static/           HTML, CSS and JavaScript frontend
 └── db/migration/     Flyway SQL migrations
 ```
+
+### Hackathon lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> IN_REGISTRATION: organizer creates the event
+    IN_REGISTRATION --> READY_TO_START: organizer closes registration
+    READY_TO_START --> RUNNING: organizer starts it (not before the scheduled start)
+    RUNNING --> IN_EVALUATION: judge opens evaluation (not before the scheduled end)
+    IN_EVALUATION --> CLOSED: judge confirms, once every submission is evaluated
+    CLOSED --> CLOSED: organizer declares the winner and pays the prize
+```
+
+Teams can register only while the event is `IN_REGISTRATION` **and** the current time is inside its registration window. Submissions, support requests and mentor reports are accepted while the event is `RUNNING`.
 
 ## UML design
 
@@ -276,9 +353,12 @@ The Java source code and automated tests remain the source of truth for the impl
 - **Signed bearer tokens:** clients cannot choose their own role, and protected routes derive the actor identity from validated JWT claims rather than trusting a client-supplied ID.
 - **Service-level authorization:** checks involving event ownership, judge assignment and participant/team relationships are enforced in the business layer as well as by route-level roles.
 - **Explicit lifecycle rules:** state transitions are validated instead of allowing arbitrary status changes.
-- **Strategy pattern for ranking:** tie-breaking policies are selected explicitly, keeping ranking rules isolated from event orchestration.
+- **Strategy pattern for ranking:** each ranking policy is a Spring bean that provides a comparator; `RankingService` checks at startup that every policy has exactly one strategy. Winner declaration and leaderboard use the same ordering, with a final tie-break on the team id so the result is deterministic.
+- **Injected clock:** business rules that depend on dates read the time from a `Clock` bean, which tests replace with a controllable clock.
+- **Exact money:** prizes are `BigDecimal` values stored as `NUMERIC(12,2)`, never floating-point numbers.
+- **Response views:** controllers return dedicated records instead of JPA entities, so the API shape does not leak persistence details.
 - **Builder and adapter/facade boundaries:** construction of hackathons and external payment/calendar integrations are separated from core business logic.
-- **Versioned schema:** PostgreSQL migrations are tracked by Flyway; Hibernate validates the migrated schema in the PostgreSQL profile.
+- **Versioned schema:** PostgreSQL migrations are tracked by Flyway (`V1` initial schema, `V2` decimal prize and removal of an unused column); Hibernate validates the migrated schema in the PostgreSQL profile.
 - **Audit and notifications:** mutating operations are auditable, and invitation notifications are triggered after transaction commit.
 
 ## Configuration
@@ -316,7 +396,7 @@ HackHub is a portfolio/demo project and should not be exposed to untrusted users
 - **Rate limiting is in-memory.** It is useful for a single-instance demo but is not shared across multiple application instances.
 - **Identity lifecycle is basic.** Email verification, password reset, MFA and token revocation remain future work.
 - **Email scope is limited.** Invitation email is supported when SMTP is configured; deadline reminders, durable retry queues and delivery-status tracking are not implemented.
-- **Frontend scope is intentionally lean.** It covers public discovery and core account/event interactions; richer participant, organizer and judge workspaces are future improvements.
+- **No live updates.** The UI reloads data after each action; there are no WebSocket or server-sent events, so other people's changes appear on the next refresh.
 - **Production observability needs more work.** Distributed tracing, dashboards, centralized log aggregation and alerting are not configured.
 
 ## Contributing

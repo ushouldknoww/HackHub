@@ -1,5 +1,6 @@
 package it.unicam.hackhub.auth;
 
+import it.unicam.hackhub.exception.DomainException;
 import it.unicam.hackhub.model.StaffProfile;
 import it.unicam.hackhub.model.User;
 import it.unicam.hackhub.model.valueobjs.Email;
@@ -44,11 +45,11 @@ public class AuthService {
         String username = normalizeUsername(request.username());
         ensurePasswordFitsBcrypt(request.password());
         ensureUsernameAvailable(username);
-        if (users.findByUsername(username) != null) {
-            throw new IllegalArgumentException("Username already in use");
+        if (users.findByUsername(username).isPresent()) {
+            throw new DomainException("Username already in use");
         }
-        if (users.existsByEmailIgnoreCase(request.email())) {
-            throw new IllegalArgumentException("Email already in use");
+        if (users.existsByEmailIgnoreCase(request.email().trim())) {
+            throw new DomainException("Email already in use");
         }
         User user = users.save(new User(username, request.email(), request.name().trim(), request.surname().trim()));
         AuthAccount account = accounts.save(new AuthAccount(username,
@@ -65,12 +66,13 @@ public class AuthService {
             throw new AccessDeniedException("Staff registration is disabled or the registration key is invalid");
         }
         ensurePasswordFitsBcrypt(request.password());
-        String username = normalizeUsername(request.email());
+        Email email = new Email(request.email());
+        String username = email.getValue();
         ensureUsernameAvailable(username);
-        if (staffProfiles.findByEmail(username) != null) {
-            throw new IllegalArgumentException("Staff email already in use");
+        if (staffProfiles.findByEmail(username).isPresent()) {
+            throw new DomainException("Staff email already in use");
         }
-        StaffProfile profile = staffProfiles.save(new StaffProfile(new Email(username),
+        StaffProfile profile = staffProfiles.save(new StaffProfile(email,
                 request.name().trim(), request.surname().trim()));
         AuthAccount account = accounts.save(new AuthAccount(username,
                 passwordEncoder.encode(request.password()), AccountRole.STAFF, profile.getId()));
@@ -113,7 +115,7 @@ public class AuthService {
 
     private void ensureUsernameAvailable(String username) {
         if (accounts.existsByUsernameIgnoreCase(username)) {
-            throw new IllegalArgumentException("Username already in use");
+            throw new DomainException("Username already in use");
         }
     }
 

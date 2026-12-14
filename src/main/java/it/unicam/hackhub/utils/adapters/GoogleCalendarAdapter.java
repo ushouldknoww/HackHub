@@ -26,7 +26,7 @@ import java.util.UUID;
 @Profile("postgres")
 public class GoogleCalendarAdapter implements ICalendarAdapter {
 
-    private static final String APPLICATION_NAME = "Hackathon Manager";
+    private static final String APPLICATION_NAME = "HackHub";
     private static final JsonFactory JSON_FACTORY = GsonFactory.getDefaultInstance();
 
     @Override
@@ -34,7 +34,7 @@ public class GoogleCalendarAdapter implements ICalendarAdapter {
         if (accessToken == null || accessToken.isBlank() || spec == null
                 || spec.getStartsAt() == null || spec.getDuration() == null
                 || spec.getDuration().isNegative() || spec.getDuration().isZero()) {
-            return CallBookingResult.fail("Token Google o dettagli dell'evento mancanti/non validi.");
+            return CallBookingResult.fail("Missing Google token or invalid event details");
         }
         try {
             NetHttpTransport httpTransport = GoogleNetHttpTransport.newTrustedTransport();

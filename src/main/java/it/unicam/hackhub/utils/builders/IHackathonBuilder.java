@@ -4,16 +4,15 @@ import it.unicam.hackhub.model.Hackathon;
 import it.unicam.hackhub.model.enums.RankingPolicy;
 import it.unicam.hackhub.model.valueobjs.Period;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 public interface IHackathonBuilder {
-    void reset();
-
     IHackathonBuilder buildName(String name);
     IHackathonBuilder buildType(String type);
     IHackathonBuilder buildLocation(String location);
     IHackathonBuilder buildOnline(boolean online);
-    IHackathonBuilder buildPrize(double prize);
+    IHackathonBuilder buildPrize(BigDecimal prize);
     IHackathonBuilder buildMaxTeamSize(int maxTeamSize);
     IHackathonBuilder buildRegulation(String regulation);
     IHackathonBuilder buildOrganizer(Long organizerId);

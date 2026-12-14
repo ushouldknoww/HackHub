@@ -1,146 +1,127 @@
 package it.unicam.hackhub.service;
 
+import it.unicam.hackhub.exception.DomainException;
+import it.unicam.hackhub.exception.ForbiddenOperationException;
+import it.unicam.hackhub.exception.NotFoundException;
 import it.unicam.hackhub.model.ParticipatingTeam;
 import it.unicam.hackhub.model.Report;
 import it.unicam.hackhub.model.dto.requestdto.ApplySanctionDTO;
 import it.unicam.hackhub.model.dto.requestdto.CreateReportDTO;
+import it.unicam.hackhub.model.dto.response.ReportView;
 import it.unicam.hackhub.model.enums.HackathonStatus;
 import it.unicam.hackhub.model.enums.ReportResolution;
 import it.unicam.hackhub.repository.HackathonRepository;
 import it.unicam.hackhub.repository.ParticipatingTeamRepository;
 import it.unicam.hackhub.repository.ReportRepository;
-import it.unicam.hackhub.utils.DomainException;
-import it.unicam.hackhub.validators.ReportValidator;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
+/** Moderation: mentors report teams during the event, the organizer resolves reports with sanctions. */
 @Service
 public class ReportService {
 
     private final HackathonRepository hackathonRepository;
     private final ParticipatingTeamRepository participatingTeamRepository;
     private final ReportRepository reportRepository;
-    private final ReportValidator reportValidator;
+    private final TeamNameResolver teamNames;
+    private final Clock clock;
 
-    public ReportService(HackathonRepository hackathonRepository, 
-                         ParticipatingTeamRepository participatingTeamRepository, 
-                         ReportRepository reportRepository, 
-                         ReportValidator reportValidator) {
+    public ReportService(HackathonRepository hackathonRepository,
+                         ParticipatingTeamRepository participatingTeamRepository,
+                         ReportRepository reportRepository,
+                         TeamNameResolver teamNames,
+                         Clock clock) {
         this.hackathonRepository = hackathonRepository;
         this.participatingTeamRepository = participatingTeamRepository;
         this.reportRepository = reportRepository;
-        this.reportValidator = reportValidator;
+        this.teamNames = teamNames;
+        this.clock = clock;
     }
 
     @Transactional
-    public void createReport(Long staffProfileId, Long hackathonId, Long participatingTeamId, CreateReportDTO createReportDTO) {
-        reportValidator.validate(createReportDTO);
-
+    public ReportView createReport(Long staffProfileId, Long hackathonId, Long participatingTeamId, CreateReportDTO dto) {
         if (!hackathonRepository.existsMentor(hackathonId, staffProfileId)) {
-            throw new DomainException("L'utente non è un mentore per questo hackathon");
+            throw new ForbiddenOperationException("Only a mentor of this hackathon can report a team");
         }
-
-        HackathonStatus hackathonStatus = hackathonRepository.findStatusByHackathonId(hackathonId);
-        if (hackathonStatus != HackathonStatus.RUNNING) {
-            throw new DomainException("L'hackathon non è attualmente in corso");
+        if (hackathonRepository.requireStatus(hackathonId) != HackathonStatus.RUNNING) {
+            throw new DomainException("Teams can be reported only while the hackathon is running");
         }
+        requireParticipatingTeam(participatingTeamId, hackathonId);
 
-        ParticipatingTeam participatingTeam = participatingTeamRepository.getByIdAndHackathonId(participatingTeamId, hackathonId);
-        if (participatingTeam == null) {
-            throw new DomainException("Team partecipante non trovato");
-        }
-
-        Report createdReport = new Report(
-                hackathonId,
-                staffProfileId,
-                participatingTeamId,
-                createReportDTO.getReason(),
-                createReportDTO.getUrgency(),
-                LocalDateTime.now()
-        );
-
-        reportRepository.save(createdReport);
+        Report report = new Report(hackathonId, staffProfileId, participatingTeamId, dto.getReason().trim(),
+                dto.getUrgency(), LocalDateTime.now(clock));
+        return ReportView.from(reportRepository.save(report), teamNames.byParticipatingTeamId(participatingTeamId));
     }
 
     @Transactional(readOnly = true)
-    public List<Report> getReports(Long staffProfileId, Long hackathonId) {
-        if (!hackathonRepository.existsOrganizer(hackathonId, staffProfileId)) { 
-            throw new DomainException("Operazione non autorizzata: non sei l'organizzatore dell'hackathon");
-        }
-        return reportRepository.getByHackathonId(hackathonId);
+    public List<ReportView> getReports(Long staffProfileId, Long hackathonId) {
+        requireOrganizer(hackathonId, staffProfileId);
+        List<Report> reports = reportRepository.findByHackathonId(hackathonId);
+        Map<Long, String> names = teamNames.byParticipatingTeamId(
+                reports.stream().map(Report::getParticipatingTeam).distinct().toList());
+        return reports.stream().map(report -> ReportView.from(report, names.get(report.getParticipatingTeam()))).toList();
     }
 
     @Transactional(readOnly = true)
-    public Report getReportDetails(Long staffProfileId, Long hackathonId, Long reportId) {
-        if (!hackathonRepository.existsOrganizer(hackathonId, staffProfileId)) {
-            throw new DomainException("Operazione non autorizzata: non sei l'organizzatore dell'hackathon");
-        }
-
-        Report report = reportRepository.getByIdAndHackathonId(reportId, hackathonId);
-        if (report == null) {
-            throw new DomainException("La segnalazione non appartiene all'hackathon selezionato");
-        }
-        return report;
+    public ReportView getReportDetails(Long staffProfileId, Long hackathonId, Long reportId) {
+        requireOrganizer(hackathonId, staffProfileId);
+        Report report = requireReport(reportId, hackathonId);
+        return ReportView.from(report, teamNames.byParticipatingTeamId(report.getParticipatingTeam()));
     }
 
     @Transactional
-    public void applySanction(Long staffProfileId, Long hackathonId, Long reportId, ApplySanctionDTO applySanctionDTO) {
-        reportValidator.validate(applySanctionDTO);
-        
-        if (!hackathonRepository.existsOrganizer(hackathonId, staffProfileId)) {
-            throw new DomainException("Operazione non autorizzata");
+    public void applySanction(Long staffProfileId, Long hackathonId, Long reportId, ApplySanctionDTO dto) {
+        if (dto.getSanctionType() == ReportResolution.POINT_DEDUCTION && (dto.getPoints() == null || dto.getPoints() <= 0)) {
+            throw new IllegalArgumentException("A point deduction must remove at least one point");
         }
-        
-        HackathonStatus hackathonStatus = hackathonRepository.findStatusByHackathonId(hackathonId);
-        if (hackathonStatus != HackathonStatus.RUNNING && hackathonStatus != HackathonStatus.IN_EVALUATION) {
-            throw new DomainException("Stato hackathon non valido per sanzioni");
+        Report report = requireOpenReportForModeration(staffProfileId, hackathonId, reportId);
+        ParticipatingTeam team = requireParticipatingTeam(report.getParticipatingTeam(), hackathonId);
+
+        switch (dto.getSanctionType()) {
+            case POINT_DEDUCTION -> team.applyPenalty(dto.getPoints(), dto.getReason().trim(), report.getId(),
+                    LocalDateTime.now(clock));
+            case TEAM_DISQUALIFICATION -> team.disqualify();
+            case NO_ACTION -> { }
         }
-        
-        Report report = reportRepository.getByIdAndHackathonId(reportId, hackathonId);
-        if (report == null) {
-            throw new DomainException("Segnalazione non trovata");
-        }
-        
-        ParticipatingTeam pt = participatingTeamRepository.getByIdAndHackathonId(report.getParticipatingTeam(), hackathonId);
-        if (report.isResolved()) {
-            throw new DomainException("Segnalazione già risolta");
-        }
-        
-        if (applySanctionDTO.getSanctionType() == ReportResolution.POINT_DEDUCTION) {
-            pt.applyPenalty(applySanctionDTO.getPoints(), applySanctionDTO.getReason(), report.getId());
-        } else if (applySanctionDTO.getSanctionType() == ReportResolution.TEAM_DISQUALIFICATION) {
-            pt.disqualify();
-        }
-        
-        report.resolve(applySanctionDTO.getSanctionType());
-        participatingTeamRepository.save(pt);
-        reportRepository.save(report);
+        report.resolve(dto.getSanctionType());
     }
 
     @Transactional
     public void archiveReport(Long staffProfileId, Long hackathonId, Long reportId) {
-        if (!hackathonRepository.existsOrganizer(hackathonId, staffProfileId)) {
-            throw new DomainException("Operazione non autorizzata");
+        requireOpenReportForModeration(staffProfileId, hackathonId, reportId).archive();
+    }
+
+    private Report requireOpenReportForModeration(Long staffProfileId, Long hackathonId, Long reportId) {
+        requireOrganizer(hackathonId, staffProfileId);
+        HackathonStatus status = hackathonRepository.requireStatus(hackathonId);
+        if (status != HackathonStatus.RUNNING && status != HackathonStatus.IN_EVALUATION) {
+            throw new DomainException("Reports can be resolved only while the hackathon is running or in evaluation");
         }
-        
-        HackathonStatus hackathonStatus = hackathonRepository.findStatusByHackathonId(hackathonId);
-        if (hackathonStatus != HackathonStatus.RUNNING && hackathonStatus != HackathonStatus.IN_EVALUATION) {
-            throw new DomainException("Stato hackathon non valido");
-        }
-        
-        Report report = reportRepository.getByIdAndHackathonId(reportId, hackathonId);
-        if (report == null) {
-            throw new DomainException("Segnalazione non trovata");
-        }
-        
+        Report report = requireReport(reportId, hackathonId);
         if (report.isResolved()) {
-            throw new DomainException("Segnalazione già archiviata");
+            throw new DomainException("The report has already been resolved");
         }
-        
-        report.archive();
-        reportRepository.save(report);
+        return report;
+    }
+
+    private Report requireReport(Long reportId, Long hackathonId) {
+        return reportRepository.findByIdAndHackathonId(reportId, hackathonId)
+                .orElseThrow(() -> new NotFoundException("Report not found for this hackathon"));
+    }
+
+    private ParticipatingTeam requireParticipatingTeam(Long participatingTeamId, Long hackathonId) {
+        return participatingTeamRepository.findByIdAndHackathonId(participatingTeamId, hackathonId)
+                .orElseThrow(() -> new NotFoundException("Participating team not found for this hackathon"));
+    }
+
+    private void requireOrganizer(Long hackathonId, Long staffProfileId) {
+        if (!hackathonRepository.existsOrganizer(hackathonId, staffProfileId)) {
+            throw new ForbiddenOperationException("Only the organizer of this hackathon can manage reports");
+        }
     }
 }

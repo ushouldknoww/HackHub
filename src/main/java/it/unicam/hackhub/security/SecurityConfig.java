@@ -29,11 +29,13 @@ public class SecurityConfig {
                         .accessDeniedHandler((request, response, exception) -> writeError(response, 403, "Insufficient permissions")))
                 .authorizeHttpRequests(auth -> auth
                         // Public frontend assets: the browser must be able to load the SPA before login.
-                        .requestMatchers("/", "/index.html", "/app.css", "/app.js", "/favicon.ico", "/robots.txt", "/site.webmanifest").permitAll()
+                        .requestMatchers("/", "/index.html", "/app.css", "/app.js", "/fonts/**", "/favicon.ico", "/robots.txt").permitAll()
                         .requestMatchers("/api/auth/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/hackathons/search", "/api/hackathons/*", "/api/hackathons/*/leaderboard").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
+                        // Metrics expose operational details: staff only, never ordinary participants.
+                        .requestMatchers("/actuator/**").hasRole("STAFF")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
@@ -51,8 +53,8 @@ public class SecurityConfig {
 
     private static void writeError(HttpServletResponse response, int status, String message) throws java.io.IOException {
         response.setStatus(status);
-        response.setContentType("application/json;charset=UTF-8");
-        response.getWriter().write("{\"status\":" + status + ",\"error\":\"" + (status == 401 ? "Unauthorized" : "Forbidden")
-                + "\",\"message\":\"" + message + "\"}");
+        response.setContentType("application/problem+json;charset=UTF-8");
+        response.getWriter().write("{\"status\":" + status + ",\"title\":\"" + (status == 401 ? "Unauthorized" : "Forbidden")
+                + "\",\"detail\":\"" + message + "\"}");
     }
 }

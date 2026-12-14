@@ -1,5 +1,6 @@
 package it.unicam.hackhub.model;
 
+import it.unicam.hackhub.exception.DomainException;
 import it.unicam.hackhub.model.enums.HackathonStatus;
 import it.unicam.hackhub.model.enums.PrizeStatus;
 import it.unicam.hackhub.model.enums.RankingPolicy;
@@ -10,6 +11,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -22,6 +24,8 @@ import java.util.List;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Hackathon {
+
+    private static final int MAX_FAILURE_REASON_LENGTH = 255;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -39,8 +43,8 @@ public class Hackathon {
     @Column(name = "is_online", nullable = false)
     private boolean online;
 
-    @Column(nullable = false)
-    private double prize;
+    @Column(nullable = false, precision = 12, scale = 2)
+    private BigDecimal prize;
 
     @Column(name = "max_team_size", nullable = false)
     private int maxTeamSize;
@@ -88,7 +92,7 @@ public class Hackathon {
     private HackathonStatus status;
 
     @Column(name = "winner_participating_team_id")
-    private Long winnerParticipatingTeam;
+    private Long winnerParticipatingTeamId;
 
     @Embedded
     private PrizePayout prizePayout;
@@ -98,12 +102,12 @@ public class Hackathon {
             String type,
             String location,
             boolean online,
-            double prize,
+            BigDecimal prize,
             int maxTeamSize,
             String regulation,
             Long organizerId,
             Long judgeId,
-            List<Long> mentorsId,
+            List<Long> mentorIds,
             String delivery,
             RankingPolicy rankingPolicy,
             Period subscriptionDates,
@@ -113,78 +117,89 @@ public class Hackathon {
         this.type = type;
         this.location = location;
         this.online = online;
-        this.prize = prize;
+        this.prize = prize != null ? prize : BigDecimal.ZERO;
         this.maxTeamSize = maxTeamSize;
         this.regulation = regulation;
         this.organizer = organizerId;
         this.judge = judgeId;
-        this.mentors = mentorsId != null ? new ArrayList<>(mentorsId) : new ArrayList<>();
+        this.mentors = mentorIds != null ? new ArrayList<>(mentorIds) : new ArrayList<>();
         this.delivery = delivery;
         this.rankingPolicy = rankingPolicy;
         this.subscriptionDates = subscriptionDates;
         this.dates = dates;
-        this.status = HackathonStatus.IN_REGISTRATION; 
+        this.status = HackathonStatus.IN_REGISTRATION;
+    }
+
+    /** True while teams may register: status is open and {@code now} falls inside the registration window. */
+    public boolean acceptsRegistrationsAt(LocalDateTime now) {
+        return this.status == HackathonStatus.IN_REGISTRATION
+                && this.subscriptionDates != null
+                && !now.isBefore(this.subscriptionDates.getStartAt())
+                && !now.isAfter(this.subscriptionDates.getEndAt());
     }
 
     /** Close participant registration and move the event to its scheduled, ready state. */
     public void closeRegistration() {
-        if (this.status != HackathonStatus.IN_REGISTRATION) {
-            throw new IllegalStateException("Registration can only be closed while the hackathon is open for registration");
-        }
+        requireStatus(HackathonStatus.IN_REGISTRATION,
+                "Registration can only be closed while the hackathon is open for registration");
         this.status = HackathonStatus.READY_TO_START;
     }
 
-    /** Begin the live event only after its scheduled start time. */
-    public void start() {
-        if (this.status != HackathonStatus.READY_TO_START) {
-            throw new IllegalStateException("A hackathon must be ready before it can start");
-        }
-        if (this.dates == null || this.dates.getStartAt() == null || LocalDateTime.now().isBefore(this.dates.getStartAt())) {
-            throw new IllegalStateException("The scheduled event start time has not been reached");
+    /** Begin the live event, only once its scheduled start time has been reached. */
+    public void start(LocalDateTime now) {
+        requireStatus(HackathonStatus.READY_TO_START, "A hackathon must be ready before it can start");
+        if (now.isBefore(this.dates.getStartAt())) {
+            throw new DomainException("The scheduled event start time has not been reached");
         }
         this.status = HackathonStatus.RUNNING;
     }
 
-    /** Open evaluation only after the event's scheduled end time. */
-    public void startEvaluation() {
-        if (this.status != HackathonStatus.RUNNING) {
-            throw new IllegalStateException("Only a running hackathon can enter evaluation");
-        }
-        if (this.dates == null || this.dates.getEndAt() == null || LocalDateTime.now().isBefore(this.dates.getEndAt())) {
-            throw new IllegalStateException("The scheduled event end time has not been reached");
+    /** Open the evaluation phase, only once the event's scheduled end time has been reached. */
+    public void startEvaluation(LocalDateTime now) {
+        requireStatus(HackathonStatus.RUNNING, "Only a running hackathon can enter evaluation");
+        if (now.isBefore(this.dates.getEndAt())) {
+            throw new DomainException("The scheduled event end time has not been reached");
         }
         this.status = HackathonStatus.IN_EVALUATION;
     }
 
+    /** Close the evaluation phase; the final leaderboard becomes public. */
     public void close() {
-        if (this.status != HackathonStatus.IN_EVALUATION) {
-            throw new IllegalStateException("A hackathon can only be closed after evaluation");
-        }
+        requireStatus(HackathonStatus.IN_EVALUATION, "A hackathon can only be closed after evaluation");
         this.status = HackathonStatus.CLOSED;
     }
 
-    public void declareWinner(Long winnerParticipatingTeamId) {
-        this.winnerParticipatingTeam = winnerParticipatingTeamId;
+    public void declareWinner(Long participatingTeamId) {
+        requireStatus(HackathonStatus.CLOSED, "The hackathon must be closed before a winner is declared");
+        if (this.winnerParticipatingTeamId != null) {
+            throw new DomainException("A winner has already been declared for this hackathon");
+        }
+        this.winnerParticipatingTeamId = participatingTeamId;
         this.prizePayout = new PrizePayout(PrizeStatus.NOT_PAID, null, null, null);
-    }
-
-    public Long getWinnerParticipatingTeamId() {
-        return this.winnerParticipatingTeam;
     }
 
     public PrizeStatus getPrizeStatus() {
         return this.prizePayout != null ? this.prizePayout.getStatus() : null;
     }
 
+    public boolean hasPrize() {
+        return this.prize.signum() > 0;
+    }
+
     public void confirmPrizePaid(String providerRef, LocalDateTime paidAt) {
         this.prizePayout = new PrizePayout(PrizeStatus.PAID, paidAt, providerRef, null);
     }
 
-    public void markPrizeFailed(String failureReason, LocalDateTime paidAt) {
-        this.prizePayout = new PrizePayout(PrizeStatus.FAILED, paidAt, null, failureReason);
+    public void markPrizeFailed(String failureReason, LocalDateTime attemptedAt) {
+        String reason = failureReason != null && failureReason.length() > MAX_FAILURE_REASON_LENGTH
+                ? failureReason.substring(0, MAX_FAILURE_REASON_LENGTH)
+                : failureReason;
+        this.prizePayout = new PrizePayout(PrizeStatus.FAILED, attemptedAt, null, reason);
     }
 
-    public void closeEvaluations() {
-        close();
+    private void requireStatus(HackathonStatus expected, String message) {
+        if (this.status != expected) {
+            throw new DomainException(message);
+        }
     }
 }

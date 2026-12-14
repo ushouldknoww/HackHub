@@ -11,6 +11,7 @@ import java.util.Optional;
 @Repository
 public interface StaffProfileRepository extends JpaRepository<StaffProfile, Long> {
 
+    /** Expects an email already normalized by the {@code Email} value object (trimmed, lower case). */
     @Query("SELECT s FROM StaffProfile s WHERE s.email.value = :email")
-    StaffProfile findByEmail(@Param("email") String emailString);
+    Optional<StaffProfile> findByEmail(@Param("email") String normalizedEmail);
 }

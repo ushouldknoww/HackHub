@@ -62,10 +62,6 @@ public class Report {
         this.resolved = false;
     }
 
-    public boolean isResolved() {
-        return this.resolved;
-    }
-
     public void resolve(ReportResolution resolution) {
         this.reportResolution = resolution;
         this.resolved = true;

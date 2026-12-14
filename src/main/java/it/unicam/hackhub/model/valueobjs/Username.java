@@ -20,7 +20,7 @@ public class Username {
 
     public Username(String value) {
         if (value == null || value.trim().length() < 3) {
-            throw new IllegalArgumentException("L'username deve contenere almeno 3 caratteri");
+            throw new IllegalArgumentException("Username must contain at least 3 characters");
         }
         this.value = value.trim();
     }

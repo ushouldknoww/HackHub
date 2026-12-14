@@ -17,5 +17,6 @@ import lombok.Setter;
 public class ApplySanctionDTO {
     @NotNull private ReportResolution sanctionType;
     @NotBlank @Size(max = 500) private String reason;
-    @Min(0) private int points;
+    /** Required only for POINT_DEDUCTION; ignored for the other sanction types. */
+    @Min(0) private Integer points;
 }

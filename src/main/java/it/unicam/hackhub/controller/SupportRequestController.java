@@ -1,9 +1,9 @@
 package it.unicam.hackhub.controller;
 
-import it.unicam.hackhub.model.SupportRequest;
 import it.unicam.hackhub.model.dto.requestdto.BookSupportCallDTO;
 import it.unicam.hackhub.model.dto.requestdto.CreateSupportRequestDTO;
 import it.unicam.hackhub.model.dto.requestdto.ReplySupportRequestDTO;
+import it.unicam.hackhub.model.dto.response.SupportRequestView;
 import it.unicam.hackhub.security.ActorPrincipal;
 import it.unicam.hackhub.service.SupportRequestService;
 import jakarta.validation.Valid;
@@ -18,45 +18,49 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/hackathons/{hackathonId}/support-requests")
 public class SupportRequestController {
+
     private final SupportRequestService supportRequestService;
-    public SupportRequestController(SupportRequestService supportRequestService) { this.supportRequestService = supportRequestService; }
+
+    public SupportRequestController(SupportRequestService supportRequestService) {
+        this.supportRequestService = supportRequestService;
+    }
 
     @PostMapping
     @PreAuthorize("hasRole('PARTICIPANT')")
-    public ResponseEntity<Void> create(@AuthenticationPrincipal ActorPrincipal actor,
-                                       @PathVariable Long hackathonId, @Valid @RequestBody CreateSupportRequestDTO dto) {
-        supportRequestService.createSupportRequest(actor.getSubjectId(), hackathonId, dto);
-        return ResponseEntity.status(HttpStatus.CREATED).build();
+    public ResponseEntity<SupportRequestView> create(@AuthenticationPrincipal ActorPrincipal actor,
+                                                     @PathVariable Long hackathonId,
+                                                     @Valid @RequestBody CreateSupportRequestDTO dto) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(supportRequestService.createSupportRequest(actor.getSubjectId(), hackathonId, dto));
     }
 
     @GetMapping
     @PreAuthorize("hasRole('STAFF')")
-    public ResponseEntity<List<SupportRequest>> list(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long hackathonId) {
-        return ResponseEntity.ok(supportRequestService.getSupportRequests(actor.getSubjectId(), hackathonId));
+    public List<SupportRequestView> list(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long hackathonId) {
+        return supportRequestService.getSupportRequests(actor.getSubjectId(), hackathonId);
     }
 
-    @GetMapping("/{reqId}")
+    @GetMapping("/{requestId}")
     @PreAuthorize("hasRole('STAFF')")
-    public ResponseEntity<SupportRequest> getDetails(@AuthenticationPrincipal ActorPrincipal actor,
-                                                      @PathVariable Long hackathonId, @PathVariable Long reqId) {
-        return ResponseEntity.ok(supportRequestService.getSupportRequestDetails(actor.getSubjectId(), hackathonId, reqId));
+    public SupportRequestView getDetails(@AuthenticationPrincipal ActorPrincipal actor,
+                                         @PathVariable Long hackathonId, @PathVariable Long requestId) {
+        return supportRequestService.getSupportRequestDetails(actor.getSubjectId(), hackathonId, requestId);
     }
 
-    @PostMapping("/{reqId}/reply")
+    @PostMapping("/{requestId}/reply")
     @PreAuthorize("hasRole('STAFF')")
-    public ResponseEntity<Void> reply(@AuthenticationPrincipal ActorPrincipal actor,
-                                      @PathVariable Long hackathonId, @PathVariable Long reqId,
-                                      @Valid @RequestBody ReplySupportRequestDTO dto) {
-        supportRequestService.replyToSupportRequest(actor.getSubjectId(), hackathonId, reqId, dto);
-        return ResponseEntity.noContent().build();
+    public SupportRequestView reply(@AuthenticationPrincipal ActorPrincipal actor,
+                                    @PathVariable Long hackathonId, @PathVariable Long requestId,
+                                    @Valid @RequestBody ReplySupportRequestDTO dto) {
+        return supportRequestService.replyToSupportRequest(actor.getSubjectId(), hackathonId, requestId, dto);
     }
 
-    @PostMapping("/{reqId}/calls")
+    @PostMapping("/{requestId}/calls")
     @PreAuthorize("hasRole('STAFF')")
-    public ResponseEntity<Void> bookCall(@AuthenticationPrincipal ActorPrincipal actor,
-                                                       @PathVariable Long hackathonId, @PathVariable Long reqId,
+    public ResponseEntity<SupportRequestView> bookCall(@AuthenticationPrincipal ActorPrincipal actor,
+                                                       @PathVariable Long hackathonId, @PathVariable Long requestId,
                                                        @Valid @RequestBody BookSupportCallDTO dto) {
-        supportRequestService.bookSupportCall(actor.getSubjectId(), hackathonId, reqId, dto);
-        return ResponseEntity.status(HttpStatus.CREATED).build();
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(supportRequestService.bookSupportCall(actor.getSubjectId(), hackathonId, requestId, dto));
     }
 }

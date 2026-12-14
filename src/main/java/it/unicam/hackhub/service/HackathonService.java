@@ -1,6 +1,13 @@
 package it.unicam.hackhub.service;
 
-import it.unicam.hackhub.model.*;
+import it.unicam.hackhub.exception.DomainException;
+import it.unicam.hackhub.exception.ForbiddenOperationException;
+import it.unicam.hackhub.exception.NotFoundException;
+import it.unicam.hackhub.model.Hackathon;
+import it.unicam.hackhub.model.ParticipatingTeam;
+import it.unicam.hackhub.model.StaffProfile;
+import it.unicam.hackhub.model.Submission;
+import it.unicam.hackhub.model.Team;
 import it.unicam.hackhub.model.dto.requestdto.CreateHackathonDTO;
 import it.unicam.hackhub.model.dto.requestdto.HackathonSearchCriteria;
 import it.unicam.hackhub.model.dto.requestdto.PaymentResult;
@@ -8,24 +15,32 @@ import it.unicam.hackhub.model.dto.response.LeaderboardEntry;
 import it.unicam.hackhub.model.dto.response.PublicHackathonView;
 import it.unicam.hackhub.model.enums.HackathonStatus;
 import it.unicam.hackhub.model.enums.PrizeStatus;
-import it.unicam.hackhub.model.valueobjs.PayoutAccountRef;
-import it.unicam.hackhub.repository.*;
-import java.util.Comparator;
-import it.unicam.hackhub.utils.DomainException;
+import it.unicam.hackhub.model.valueobjs.Email;
+import it.unicam.hackhub.ranking.RankingCandidate;
+import it.unicam.hackhub.ranking.RankingService;
+import it.unicam.hackhub.repository.HackathonRepository;
+import it.unicam.hackhub.repository.ParticipatingTeamRepository;
+import it.unicam.hackhub.repository.StaffProfileRepository;
+import it.unicam.hackhub.repository.SubmissionRepository;
+import it.unicam.hackhub.repository.TeamRepository;
 import it.unicam.hackhub.utils.IPaymentService;
-import it.unicam.hackhub.utils.WinnerService;
 import it.unicam.hackhub.utils.builders.HackathonBuilder;
-import it.unicam.hackhub.utils.builders.IHackathonBuilder;
 import it.unicam.hackhub.validators.HackathonValidator;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
-import jakarta.persistence.criteria.Predicate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 public class HackathonService {
@@ -36,8 +51,9 @@ public class HackathonService {
     private final ParticipatingTeamRepository participatingTeamRepository;
     private final TeamRepository teamRepository;
     private final HackathonValidator hackathonValidator;
-    private final WinnerService winnerService;
+    private final RankingService rankingService;
     private final IPaymentService paymentService;
+    private final Clock clock;
 
     public HackathonService(StaffProfileRepository staffProfileRepository,
                             HackathonRepository hackathonRepository,
@@ -45,186 +61,141 @@ public class HackathonService {
                             ParticipatingTeamRepository participatingTeamRepository,
                             TeamRepository teamRepository,
                             HackathonValidator hackathonValidator,
-                            WinnerService winnerService,
-                            IPaymentService paymentService) {
+                            RankingService rankingService,
+                            IPaymentService paymentService,
+                            Clock clock) {
         this.staffProfileRepository = staffProfileRepository;
         this.hackathonRepository = hackathonRepository;
         this.submissionRepository = submissionRepository;
         this.participatingTeamRepository = participatingTeamRepository;
         this.teamRepository = teamRepository;
         this.hackathonValidator = hackathonValidator;
-        this.winnerService = winnerService;
+        this.rankingService = rankingService;
         this.paymentService = paymentService;
+        this.clock = clock;
     }
 
     @Transactional
-    public void createHackathon(Long staffProfileId, CreateHackathonDTO createHackathonDTO) {
-        hackathonValidator.validate(createHackathonDTO);
+    public PublicHackathonView createHackathon(Long organizerId, CreateHackathonDTO dto) {
+        hackathonValidator.validate(dto);
 
-        StaffProfile organizer = staffProfileRepository.findById(staffProfileId)
-                .orElseThrow(() -> new DomainException("Organizzatore non trovato"));
-
-        if (hackathonRepository.existsByName(createHackathonDTO.getName())) {
-            throw new DomainException("Esiste già un hackathon con questo nome");
+        StaffProfile organizer = staffProfileRepository.findById(organizerId)
+                .orElseThrow(() -> new NotFoundException("Organizer profile not found"));
+        if (hackathonRepository.existsByName(dto.getName().trim())) {
+            throw new DomainException("A hackathon with this name already exists");
         }
 
-        StaffProfile judge = staffProfileRepository.findByEmail(createHackathonDTO.getJudgeEmail());
-        if (judge == null) {
-            throw new DomainException("Nessun profilo staff trovato per l'email del giudice");
-        }
-
-        List<Long> mentorsId = new ArrayList<>();
-        if (createHackathonDTO.getMentorEmails() != null) {
-            for (String mentorEmail : createHackathonDTO.getMentorEmails()) {
-                StaffProfile mentor = staffProfileRepository.findByEmail(mentorEmail);
-                if (mentor == null) {
-                    throw new DomainException("Nessun profilo staff trovato per l'email del mentore: " + mentorEmail);
+        Long judgeId = findStaffIdByEmail(dto.getJudgeEmail(), "judge");
+        List<Long> mentorIds = new ArrayList<>();
+        if (dto.getMentorEmails() != null) {
+            for (String mentorEmail : dto.getMentorEmails()) {
+                Long mentorId = findStaffIdByEmail(mentorEmail, "mentor");
+                if (!mentorIds.contains(mentorId)) {
+                    mentorIds.add(mentorId);
                 }
-                mentorsId.add(mentor.getId());
             }
         }
 
-        IHackathonBuilder builder = new HackathonBuilder();
-        Hackathon createdHackathon = builder
+        Hackathon hackathon = new HackathonBuilder()
                 .buildOrganizer(organizer.getId())
-                .buildName(createHackathonDTO.getName())
-                .buildType(createHackathonDTO.getType())
-                .buildRegulation(createHackathonDTO.getRegulation())
-                .buildLocation(createHackathonDTO.getLocation())
-                .buildOnline(createHackathonDTO.isOnline())
-                .buildPrize(createHackathonDTO.getPrize())
-                .buildMaxTeamSize(createHackathonDTO.getMaxTeamSize())
-                .buildSubscriptionDates(createHackathonDTO.getSubscriptionDates())
-                .buildDates(createHackathonDTO.getDates())
-                .buildDelivery(createHackathonDTO.getDelivery())
-                .buildJudge(judge.getId())
-                .buildMentors(mentorsId)
-                .buildRankingPolicy(createHackathonDTO.getRankingPolicy())
+                .buildName(dto.getName().trim())
+                .buildType(dto.getType())
+                .buildRegulation(dto.getRegulation())
+                .buildLocation(dto.getLocation())
+                .buildOnline(dto.isOnline())
+                .buildPrize(dto.getPrize())
+                .buildMaxTeamSize(dto.getMaxTeamSize())
+                .buildSubscriptionDates(dto.getSubscriptionDates())
+                .buildDates(dto.getDates())
+                .buildDelivery(dto.getDelivery())
+                .buildJudge(judgeId)
+                .buildMentors(mentorIds)
+                .buildRankingPolicy(dto.getRankingPolicy())
                 .build();
 
-        hackathonRepository.save(createdHackathon);
+        return PublicHackathonView.from(hackathonRepository.save(hackathon));
     }
 
     @Transactional
     public void closeRegistration(Long staffProfileId, Long hackathonId) {
-        if (!hackathonRepository.existsOrganizer(hackathonId, staffProfileId)) {
-            throw new DomainException("Solo l'organizzatore può chiudere le iscrizioni");
-        }
-        Hackathon hackathon = hackathonRepository.findById(hackathonId)
-                .orElseThrow(() -> new DomainException("Hackathon non trovato"));
-        hackathon.closeRegistration();
-        hackathonRepository.save(hackathon);
+        requireOrganizer(hackathonId, staffProfileId);
+        hackathonRepository.require(hackathonId).closeRegistration();
     }
 
     @Transactional
     public void startEvent(Long staffProfileId, Long hackathonId) {
-        if (!hackathonRepository.existsOrganizer(hackathonId, staffProfileId)) {
-            throw new DomainException("Solo l'organizzatore può avviare l'hackathon");
-        }
-        Hackathon hackathon = hackathonRepository.findById(hackathonId)
-                .orElseThrow(() -> new DomainException("Hackathon non trovato"));
-        hackathon.start();
-        hackathonRepository.save(hackathon);
+        requireOrganizer(hackathonId, staffProfileId);
+        hackathonRepository.require(hackathonId).start(LocalDateTime.now(clock));
     }
 
     @Transactional
-    public void startEvaluation(Long judgeId, Long hackathonId) {
-        if (!hackathonRepository.existsJudge(hackathonId, judgeId)) {
-            throw new DomainException("Solo il giudice assegnato può avviare la fase di valutazione");
+    public void startEvaluation(Long staffProfileId, Long hackathonId) {
+        if (!hackathonRepository.existsJudge(hackathonId, staffProfileId)) {
+            throw new ForbiddenOperationException("Only the assigned judge can start the evaluation phase");
         }
-        Hackathon hackathon = hackathonRepository.findById(hackathonId)
-                .orElseThrow(() -> new DomainException("Hackathon non trovato"));
-        hackathon.startEvaluation();
-        hackathonRepository.save(hackathon);
+        hackathonRepository.require(hackathonId).startEvaluation(LocalDateTime.now(clock));
+    }
+
+    /** Ranks the eligible teams with the hackathon's policy and records the first one as winner. */
+    @Transactional
+    public PublicHackathonView declareWinner(Long staffProfileId, Long hackathonId) {
+        requireOrganizer(hackathonId, staffProfileId);
+        Hackathon hackathon = hackathonRepository.requireForUpdate(hackathonId);
+        if (hackathon.getStatus() != HackathonStatus.CLOSED) {
+            throw new DomainException("The hackathon must be closed before a winner is declared");
+        }
+
+        List<RankingCandidate> ranking = rankingService.rank(hackathon.getRankingPolicy(), buildCandidates(hackathonId));
+        if (ranking.isEmpty()) {
+            throw new DomainException("No eligible team with an evaluated submission");
+        }
+        hackathon.declareWinner(ranking.get(0).participatingTeamId());
+        return PublicHackathonView.from(hackathon);
     }
 
     @Transactional
     public PaymentResult sendPrizeToWinner(Long staffProfileId, Long hackathonId) {
-        if (!hackathonRepository.existsOrganizer(hackathonId, staffProfileId)) {
-            throw new DomainException("Operazione non consentita: non sei l'organizzatore di questo hackathon");
-        }
-
-        Hackathon hackathon = hackathonRepository.findByIdForUpdate(hackathonId)
-                .orElseThrow(() -> new DomainException("Hackathon non trovato"));
+        requireOrganizer(hackathonId, staffProfileId);
+        Hackathon hackathon = hackathonRepository.requireForUpdate(hackathonId);
         if (hackathon.getStatus() != HackathonStatus.CLOSED) {
-            throw new DomainException("L'hackathon non è ancora chiuso");
+            throw new DomainException("The hackathon is not closed yet");
         }
-        Long participatingTeamId = hackathon.getWinnerParticipatingTeamId();
-        if (participatingTeamId == null) {
-            throw new DomainException("Nessun team vincitore assegnato a questo hackathon");
+        Long winnerId = hackathon.getWinnerParticipatingTeamId();
+        if (winnerId == null) {
+            throw new DomainException("No winner has been declared for this hackathon");
         }
         if (hackathon.getPrizeStatus() == PrizeStatus.PAID) {
-            throw new DomainException("Il premio è già stato erogato");
+            throw new DomainException("The prize has already been paid");
         }
-        if (hackathon.getPrize() <= 0) {
-            hackathon.confirmPrizePaid("NO_PRIZE", LocalDateTime.now());
-            hackathonRepository.save(hackathon);
+
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (!hackathon.hasPrize()) {
+            hackathon.confirmPrizePaid("NO_PRIZE", now);
             return PaymentResult.ok("NO_PRIZE");
         }
 
-        ParticipatingTeam participatingTeam = participatingTeamRepository.getByIdAndHackathonId(participatingTeamId, hackathonId);
-        PayoutAccountRef destination = participatingTeam.getPaymentAccountRef();
-        PaymentResult result = paymentService.transfer(hackathon.getPrize(), destination);
-
+        ParticipatingTeam winner = participatingTeamRepository.findByIdAndHackathonId(winnerId, hackathonId)
+                .orElseThrow(() -> new NotFoundException("Winning team not found"));
+        PaymentResult result = paymentService.transfer(hackathon.getPrize(), winner.getPayoutAccountRef());
         if (result.isSuccess()) {
-            hackathon.confirmPrizePaid(result.getTransactionId(), LocalDateTime.now());
+            hackathon.confirmPrizePaid(result.getProviderRef(), now);
         } else {
-            hackathon.markPrizeFailed(result.getErrorMessage(), LocalDateTime.now());
+            hackathon.markPrizeFailed(result.getFailureReason(), now);
         }
-        hackathonRepository.save(hackathon);
         return result;
     }
 
-    @Transactional
-    public void declareWinner(Long staffProfileId, Long hackathonId) {
-        if (!hackathonRepository.existsOrganizer(hackathonId, staffProfileId)) {
-            throw new DomainException("Operazione non autorizzata");
-        }
-
-        HackathonStatus hackathonStatus = hackathonRepository.findStatusByHackathonId(hackathonId);
-        if (hackathonStatus != HackathonStatus.CLOSED) {
-            throw new DomainException("L'hackathon deve essere chiuso per proclamare il vincitore");
-        }
-
-        List<ParticipatingTeam> eligibleParticipatingTeams = participatingTeamRepository.findEligibleForRanking(hackathonId);
-        List<RankingCandidate> candidates = new ArrayList<>();
-
-        for (ParticipatingTeam pt : eligibleParticipatingTeams) {
-            Submission s = submissionRepository.findByHackathonIdAndParticipatingTeamId(hackathonId, pt.getId());
-            if (s != null && s.hasEvaluation()) {
-                int finalScore = s.getScore() - pt.getTotalPenaltyPoints();
-                candidates.add(new RankingCandidate(
-                        pt.getId(),
-                        finalScore,
-                        s.getUpdatedAt(),
-                        pt.getRegisteredAt(),
-                        pt.getTeamSize()
-                ));
-            }
-        }
-
-        if (candidates.isEmpty()) {
-            throw new DomainException("Nessun candidato valido per la classifica");
-        }
-
-        Hackathon h = hackathonRepository.findById(hackathonId)
-                .orElseThrow(() -> new DomainException("Hackathon non trovato"));
-
-        if (h.getWinnerParticipatingTeamId() != null) {
-            throw new DomainException("Il vincitore è già stato proclamato per questo hackathon");
-        }
-        Long winnerParticipatingTeamId = winnerService.selectWinner(h.getRankingPolicy(), candidates);
-        h.declareWinner(winnerParticipatingTeamId);
-        hackathonRepository.save(h);
-    }
-
     @Transactional(readOnly = true)
-    public Page<Hackathon> searchHackathon(HackathonSearchCriteria criteria, Pageable pageable) {
+    public Page<PublicHackathonView> searchHackathons(HackathonSearchCriteria criteria, Pageable pageable) {
         hackathonValidator.validate(criteria);
         Specification<Hackathon> specification = (root, query, cb) -> {
-            List<jakarta.persistence.criteria.Predicate> predicates = new ArrayList<>();
+            List<Predicate> predicates = new ArrayList<>();
+            if (criteria == null) {
+                return cb.conjunction();
+            }
             if (criteria.nameContains() != null && !criteria.nameContains().isBlank()) {
-                predicates.add(cb.like(cb.lower(root.get("name")), "%" + criteria.nameContains().trim().toLowerCase() + "%"));
+                String pattern = "%" + criteria.nameContains().trim().toLowerCase(Locale.ROOT) + "%";
+                predicates.add(cb.like(cb.lower(root.get("name")), pattern));
             }
             if (criteria.status() != null) {
                 predicates.add(cb.equal(root.get("status"), criteria.status()));
@@ -233,8 +204,8 @@ public class HackathonService {
                 predicates.add(cb.equal(root.get("online"), criteria.isOnline()));
             }
             if (criteria.startsBefore() != null) {
-                predicates.add(cb.lessThanOrEqualTo(root.get("dates").<LocalDateTime>get("startAt"),
-                        criteria.startsBefore().atTime(23, 59, 59, 999_999_999)));
+                predicates.add(cb.lessThan(root.get("dates").<LocalDateTime>get("startAt"),
+                        criteria.startsBefore().plusDays(1).atStartOfDay()));
             }
             if (criteria.startsAfter() != null) {
                 predicates.add(cb.greaterThanOrEqualTo(root.get("dates").<LocalDateTime>get("startAt"),
@@ -242,66 +213,73 @@ public class HackathonService {
             }
             return cb.and(predicates.toArray(new Predicate[0]));
         };
-        return hackathonRepository.findAll(specification, pageable);
+        return hackathonRepository.findAll(specification, pageable).map(PublicHackathonView::from);
+    }
+
+    @Transactional(readOnly = true)
+    public PublicHackathonView getHackathonDetails(Long hackathonId) {
+        return PublicHackathonView.from(hackathonRepository.require(hackathonId));
     }
 
     @Transactional(readOnly = true)
     public List<LeaderboardEntry> getLeaderboard(Long hackathonId) {
-        Hackathon hackathon = hackathonRepository.findById(hackathonId)
-                .orElseThrow(() -> new DomainException("Hackathon non trovato"));
+        Hackathon hackathon = hackathonRepository.require(hackathonId);
         if (hackathon.getStatus() != HackathonStatus.CLOSED) {
-            throw new DomainException("La classifica definitiva è disponibile dopo la chiusura delle valutazioni");
+            throw new DomainException("The final leaderboard is available once evaluations are closed");
         }
 
-        List<RankedTeam> ranked = new ArrayList<>();
-        for (ParticipatingTeam participant : participatingTeamRepository.findEligibleForRanking(hackathonId)) {
-            Submission submission = submissionRepository.findByHackathonIdAndParticipatingTeamId(hackathonId, participant.getId());
-            if (submission == null || !submission.hasEvaluation()) continue;
-            Team team = teamRepository.findById(participant.getTeam()).orElse(null);
-            if (team == null) continue;
-            int penaltyPoints = participant.getTotalPenaltyPoints();
-            ranked.add(new RankedTeam(participant, submission, team.getName(), penaltyPoints,
-                    submission.getScore() - penaltyPoints));
+        List<RankingCandidate> ranking = rankingService.rank(hackathon.getRankingPolicy(), buildCandidates(hackathonId));
+        List<LeaderboardEntry> leaderboard = new ArrayList<>(ranking.size());
+        for (int i = 0; i < ranking.size(); i++) {
+            leaderboard.add(LeaderboardEntry.from(i + 1, ranking.get(i), hackathon.getWinnerParticipatingTeamId()));
         }
-
-        Comparator<RankedTeam> ordering = Comparator.comparingInt(RankedTeam::finalScore).reversed();
-        switch (hackathon.getRankingPolicy()) {
-            case SCORE_DESC_THEN_EARLIEST_SUBMISSION -> ordering = ordering
-                    .thenComparing(item -> item.submission().getUpdatedAt());
-            case SCORE_DESC_THEN_TEAM_REGISTRATION_ORDER -> ordering = ordering
-                    .thenComparing(item -> item.participant().getRegisteredAt());
-            case SCORE_DESC_THEN_MINOR_TEAM_SIZE_THEN_EARLIEST_SUBMISSION -> ordering = ordering
-                    .thenComparingInt(item -> item.participant().getTeamSize())
-                    .thenComparing(item -> item.submission().getUpdatedAt());
-        }
-        ranked.sort(ordering.thenComparing(item -> item.participant().getId()));
-
-        List<LeaderboardEntry> result = new ArrayList<>();
-        for (int i = 0; i < ranked.size(); i++) {
-            RankedTeam item = ranked.get(i);
-            result.add(new LeaderboardEntry(i + 1, item.participant().getId(), item.participant().getTeam(),
-                    item.teamName(), item.submission().getScore(), item.penaltyPoints(), item.finalScore(),
-                    item.submission().getUpdatedAt(), item.participant().getRegisteredAt(),
-                    item.participant().getId().equals(hackathon.getWinnerParticipatingTeamId())));
-        }
-        return List.copyOf(result);
+        return List.copyOf(leaderboard);
     }
 
-    private record RankedTeam(ParticipatingTeam participant, Submission submission, String teamName,
-                              int penaltyPoints, int finalScore) { }
+    /**
+     * Eligible teams (not disqualified) that have an evaluated submission. Submissions, evaluations
+     * and team names are loaded with one query each instead of one query per team.
+     */
+    private List<RankingCandidate> buildCandidates(Long hackathonId) {
+        List<ParticipatingTeam> eligible = participatingTeamRepository.findEligibleForRanking(hackathonId);
+        if (eligible.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Submission> submissionsByTeam = submissionRepository.findEvaluatedByHackathonId(hackathonId).stream()
+                .collect(Collectors.toMap(Submission::getParticipatingTeam, Function.identity()));
+        Map<Long, String> teamNames = teamRepository.findAllById(eligible.stream().map(ParticipatingTeam::getTeam).toList())
+                .stream()
+                .collect(Collectors.toMap(Team::getId, Team::getName));
 
-    public PublicHackathonView toPublicView(Hackathon hackathon) {
-        return new PublicHackathonView(
-                hackathon.getId(), hackathon.getName(), hackathon.getType(), hackathon.getLocation(),
-                hackathon.isOnline(), hackathon.getPrize(), hackathon.getMaxTeamSize(), hackathon.getRegulation(),
-                hackathon.getOrganizer(), hackathon.getJudge(), hackathon.getSubscriptionDates(), hackathon.getDates(),
-                hackathon.getDelivery(), hackathon.getRankingPolicy(), hackathon.getStatus(),
-                hackathon.getWinnerParticipatingTeamId(), hackathon.getPrizeStatus());
+        List<RankingCandidate> candidates = new ArrayList<>();
+        for (ParticipatingTeam team : eligible) {
+            Submission submission = submissionsByTeam.get(team.getId());
+            if (submission == null) {
+                continue;
+            }
+            candidates.add(new RankingCandidate(
+                    team.getId(),
+                    team.getTeam(),
+                    teamNames.getOrDefault(team.getTeam(), "Team " + team.getTeam()),
+                    submission.getScore(),
+                    team.getTotalPenaltyPoints(),
+                    submission.getSubmittedAt(),
+                    team.getRegisteredAt(),
+                    team.getTeamSize()));
+        }
+        return candidates;
     }
 
-    @Transactional(readOnly = true)
-    public Hackathon getHackathonDetails(Long hackathonId) {
-        return hackathonRepository.findById(hackathonId)
-                .orElseThrow(() -> new DomainException("Hackathon non trovato con ID: " + hackathonId));
+    private Long findStaffIdByEmail(String email, String role) {
+        String normalized = new Email(email).getValue();
+        return staffProfileRepository.findByEmail(normalized)
+                .map(StaffProfile::getId)
+                .orElseThrow(() -> new NotFoundException("No staff profile found for the " + role + " email " + normalized));
+    }
+
+    private void requireOrganizer(Long hackathonId, Long staffProfileId) {
+        if (!hackathonRepository.existsOrganizer(hackathonId, staffProfileId)) {
+            throw new ForbiddenOperationException("Only the organizer of this hackathon can perform this operation");
+        }
     }
 }

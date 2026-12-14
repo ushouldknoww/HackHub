@@ -1,5 +1,6 @@
 package it.unicam.hackhub.model;
 
+import it.unicam.hackhub.exception.DomainException;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -30,22 +31,23 @@ public class Submission {
     private String responseURL;
 
     @Column(name = "updated_at", nullable = false)
-    private LocalDateTime updatedAt;
+    private LocalDateTime submittedAt;
 
     @OneToOne(mappedBy = "submission", cascade = CascadeType.ALL, orphanRemoval = true)
     private Evaluation evaluation;
 
-    public Submission(Long hackathonId, Long participatingTeamId, String response, String responseURL) {
+    public Submission(Long hackathonId, Long participatingTeamId, String response, String responseURL,
+                      LocalDateTime submittedAt) {
         this.hackathon = hackathonId;
         this.participatingTeam = participatingTeamId;
         this.response = response;
         this.responseURL = responseURL;
-        this.updatedAt = LocalDateTime.now();
+        this.submittedAt = submittedAt;
     }
 
     public Evaluation addEvaluation(int score, String comment) {
         if (this.hasEvaluation()) {
-            throw new IllegalStateException("Submission già valutata");
+            throw new DomainException("The submission has already been evaluated");
         }
         this.evaluation = new Evaluation(score, comment);
         this.evaluation.assignSubmission(this);
@@ -57,10 +59,9 @@ public class Submission {
     }
 
     public int getScore() {
+        if (this.evaluation == null) {
+            throw new DomainException("The submission has not been evaluated yet");
+        }
         return this.evaluation.getScore();
-    }
-
-    public LocalDateTime getUpdatedAt() {
-        return this.updatedAt;
     }
 }

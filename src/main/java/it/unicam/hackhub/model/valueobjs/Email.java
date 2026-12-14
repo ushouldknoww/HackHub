@@ -8,6 +8,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 @Embeddable
@@ -25,13 +26,13 @@ public class Email {
 
     public Email(String value) {
         if (value == null || value.trim().isBlank()) {
-            throw new IllegalArgumentException("L'indirizzo email non può essere vuoto.");
+            throw new IllegalArgumentException("Email address must not be blank");
         }
 
-        String cleanEmail = value.trim().toLowerCase();
+        String cleanEmail = value.trim().toLowerCase(Locale.ROOT);
 
         if (cleanEmail.length() > 254 || !PATTERN.matcher(cleanEmail).matches()) {
-            throw new IllegalArgumentException("Formato email non valido: " + value);
+            throw new IllegalArgumentException("Invalid email address format");
         }
 
         this.value = cleanEmail;

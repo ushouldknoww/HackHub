@@ -45,8 +45,8 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
         if (window.count > limit) {
             response.setStatus(429);
             response.setHeader("Retry-After", Long.toString(Math.max(1, (window.startedAt + windowMillis - now + 999) / 1000)));
-            response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write("{\"status\":429,\"error\":\"Too Many Requests\",\"message\":\"Authentication rate limit exceeded\"}");
+            response.setContentType("application/problem+json;charset=UTF-8");
+            response.getWriter().write("{\"status\":429,\"title\":\"Too Many Requests\",\"detail\":\"Too many attempts. Please wait and try again.\"}");
             return;
         }
         chain.doFilter(request, response);

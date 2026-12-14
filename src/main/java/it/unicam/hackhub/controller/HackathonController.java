@@ -1,18 +1,20 @@
 package it.unicam.hackhub.controller;
 
-import it.unicam.hackhub.model.Hackathon;
-import it.unicam.hackhub.model.dto.requestdto.*;
-import it.unicam.hackhub.security.ActorPrincipal;
-import it.unicam.hackhub.service.HackathonService;
-import it.unicam.hackhub.service.EvaluationService;
+import it.unicam.hackhub.model.dto.requestdto.CreateHackathonDTO;
+import it.unicam.hackhub.model.dto.requestdto.HackathonSearchCriteria;
 import it.unicam.hackhub.model.dto.requestdto.PaymentResult;
+import it.unicam.hackhub.model.dto.requestdto.RegisterTeamDTO;
 import it.unicam.hackhub.model.dto.response.LeaderboardEntry;
+import it.unicam.hackhub.model.dto.response.ParticipatingTeamView;
 import it.unicam.hackhub.model.dto.response.PublicHackathonView;
+import it.unicam.hackhub.security.ActorPrincipal;
+import it.unicam.hackhub.service.EvaluationService;
+import it.unicam.hackhub.service.HackathonService;
 import it.unicam.hackhub.service.ParticipatingTeamService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
@@ -20,12 +22,17 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+
+import java.net.URI;
 import java.util.List;
 import java.util.Set;
 
 @RestController
 @RequestMapping("/api/hackathons")
 public class HackathonController {
+
+    private static final Set<String> SORTABLE_FIELDS = Set.of("id", "name", "prize", "status", "online");
+
     private final HackathonService hackathonService;
     private final ParticipatingTeamService participatingTeamService;
     private final EvaluationService evaluationService;
@@ -39,43 +46,46 @@ public class HackathonController {
 
     @PostMapping
     @PreAuthorize("hasRole('STAFF')")
-    public ResponseEntity<String> create(@AuthenticationPrincipal ActorPrincipal actor,
-                                         @Valid @RequestBody CreateHackathonDTO dto) {
-        hackathonService.createHackathon(actor.getSubjectId(), dto);
-        return ResponseEntity.status(HttpStatus.CREATED).body("Hackathon creato.");
+    public ResponseEntity<PublicHackathonView> create(@AuthenticationPrincipal ActorPrincipal actor,
+                                                      @Valid @RequestBody CreateHackathonDTO dto) {
+        PublicHackathonView created = hackathonService.createHackathon(actor.getSubjectId(), dto);
+        return ResponseEntity.created(URI.create("/api/hackathons/" + created.id())).body(created);
     }
 
     @GetMapping("/search")
-    public ResponseEntity<Page<PublicHackathonView>> search(@ModelAttribute HackathonSearchCriteria criteria,
-            @PageableDefault(size = 20, sort = "id") Pageable pageable) {
-        Set<String> sortableFields = Set.of("id", "name", "prize", "status", "online");
+    public Page<PublicHackathonView> search(@ModelAttribute HackathonSearchCriteria criteria,
+                                            @PageableDefault(size = 20, sort = "id") Pageable pageable) {
         boolean unsupportedSort = pageable.getSort().stream()
-                .anyMatch(order -> !sortableFields.contains(order.getProperty()));
+                .anyMatch(order -> !SORTABLE_FIELDS.contains(order.getProperty()));
         Pageable safePageable = unsupportedSort
                 ? PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), Sort.by("id").ascending())
                 : pageable;
-        return ResponseEntity.ok(hackathonService.searchHackathon(criteria, safePageable)
-                .map(hackathonService::toPublicView));
+        return hackathonService.searchHackathons(criteria, safePageable);
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<PublicHackathonView> getDetails(@PathVariable Long id) {
-        return ResponseEntity.ok(hackathonService.toPublicView(hackathonService.getHackathonDetails(id)));
+    public PublicHackathonView getDetails(@PathVariable Long id) {
+        return hackathonService.getHackathonDetails(id);
     }
 
     @GetMapping("/{id}/leaderboard")
-    public ResponseEntity<List<LeaderboardEntry>> leaderboard(@PathVariable Long id) {
-        return ResponseEntity.ok(hackathonService.getLeaderboard(id));
+    public List<LeaderboardEntry> leaderboard(@PathVariable Long id) {
+        return hackathonService.getLeaderboard(id);
     }
 
     @PostMapping("/{id}/register")
     @PreAuthorize("hasRole('PARTICIPANT')")
-    public ResponseEntity<String> register(@AuthenticationPrincipal ActorPrincipal actor,
-                                           @PathVariable Long id, @Valid @RequestBody RegisterTeamDTO dto) {
-        participatingTeamService.registerTeamToHackathon(actor.getSubjectId(), id, dto);
-        return ResponseEntity.status(HttpStatus.CREATED).body("Iscritto.");
+    public ResponseEntity<ParticipatingTeamView> register(@AuthenticationPrincipal ActorPrincipal actor,
+                                                          @PathVariable Long id, @Valid @RequestBody RegisterTeamDTO dto) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(participatingTeamService.registerTeamToHackathon(actor.getSubjectId(), id, dto));
     }
 
+    @GetMapping("/{id}/participation")
+    @PreAuthorize("hasRole('PARTICIPANT')")
+    public ParticipatingTeamView myParticipation(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long id) {
+        return participatingTeamService.getMyParticipation(actor.getSubjectId(), id);
+    }
 
     @PostMapping("/{id}/close-registration")
     @PreAuthorize("hasRole('STAFF')")
@@ -105,17 +115,17 @@ public class HackathonController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/{id}/declare-winner")
+    @PreAuthorize("hasRole('STAFF')")
+    public PublicHackathonView declareWinner(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long id) {
+        return hackathonService.declareWinner(actor.getSubjectId(), id);
+    }
+
+    /** 200 when the payout succeeds; 502 when the payout provider rejects it (the failure is recorded). */
     @PostMapping("/{id}/prize-payout")
     @PreAuthorize("hasRole('STAFF')")
     public ResponseEntity<PaymentResult> payWinner(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long id) {
         PaymentResult result = hackathonService.sendPrizeToWinner(actor.getSubjectId(), id);
-        return result.isSuccess() ? ResponseEntity.ok(result) : ResponseEntity.status(502).body(result);
-    }
-
-    @PostMapping("/{id}/declare-winner")
-    @PreAuthorize("hasRole('STAFF')")
-    public ResponseEntity<String> declareWinner(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long id) {
-        hackathonService.declareWinner(actor.getSubjectId(), id);
-        return ResponseEntity.ok("Vincitore proclamato.");
+        return result.isSuccess() ? ResponseEntity.ok(result) : ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(result);
     }
 }

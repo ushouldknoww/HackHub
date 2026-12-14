@@ -1,8 +1,8 @@
 package it.unicam.hackhub.controller;
 
-import it.unicam.hackhub.model.Report;
 import it.unicam.hackhub.model.dto.requestdto.ApplySanctionDTO;
 import it.unicam.hackhub.model.dto.requestdto.CreateReportDTO;
+import it.unicam.hackhub.model.dto.response.ReportView;
 import it.unicam.hackhub.security.ActorPrincipal;
 import it.unicam.hackhub.service.ReportService;
 import jakarta.validation.Valid;
@@ -18,26 +18,30 @@ import java.util.List;
 @RequestMapping("/api/hackathons/{hackathonId}/reports")
 @PreAuthorize("hasRole('STAFF')")
 public class ReportController {
-    private final ReportService reportService;
-    public ReportController(ReportService reportService) { this.reportService = reportService; }
 
-    @PostMapping("/participating-teams/{teamId}")
-    public ResponseEntity<Void> create(@AuthenticationPrincipal ActorPrincipal actor,
-                                       @PathVariable Long hackathonId, @PathVariable Long teamId,
-                                       @Valid @RequestBody CreateReportDTO dto) {
-        reportService.createReport(actor.getSubjectId(), hackathonId, teamId, dto);
-        return ResponseEntity.status(HttpStatus.CREATED).build();
+    private final ReportService reportService;
+
+    public ReportController(ReportService reportService) {
+        this.reportService = reportService;
+    }
+
+    @PostMapping("/participating-teams/{participatingTeamId}")
+    public ResponseEntity<ReportView> create(@AuthenticationPrincipal ActorPrincipal actor,
+                                             @PathVariable Long hackathonId, @PathVariable Long participatingTeamId,
+                                             @Valid @RequestBody CreateReportDTO dto) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(reportService.createReport(actor.getSubjectId(), hackathonId, participatingTeamId, dto));
     }
 
     @GetMapping
-    public ResponseEntity<List<Report>> list(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long hackathonId) {
-        return ResponseEntity.ok(reportService.getReports(actor.getSubjectId(), hackathonId));
+    public List<ReportView> list(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long hackathonId) {
+        return reportService.getReports(actor.getSubjectId(), hackathonId);
     }
 
     @GetMapping("/{reportId}")
-    public ResponseEntity<Report> getDetails(@AuthenticationPrincipal ActorPrincipal actor,
-                                              @PathVariable Long hackathonId, @PathVariable Long reportId) {
-        return ResponseEntity.ok(reportService.getReportDetails(actor.getSubjectId(), hackathonId, reportId));
+    public ReportView getDetails(@AuthenticationPrincipal ActorPrincipal actor,
+                                 @PathVariable Long hackathonId, @PathVariable Long reportId) {
+        return reportService.getReportDetails(actor.getSubjectId(), hackathonId, reportId);
     }
 
     @PostMapping("/{reportId}/sanction")

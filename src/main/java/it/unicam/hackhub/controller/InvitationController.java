@@ -1,8 +1,9 @@
 package it.unicam.hackhub.controller;
 
-import it.unicam.hackhub.model.Invitation;
+import it.unicam.hackhub.model.dto.response.InvitationView;
 import it.unicam.hackhub.security.ActorPrincipal;
 import it.unicam.hackhub.service.InvitationService;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -14,35 +15,37 @@ import java.util.List;
 @RequestMapping("/api/invitations")
 @PreAuthorize("hasRole('PARTICIPANT')")
 public class InvitationController {
-    private final InvitationService invitationService;
-    public InvitationController(InvitationService invitationService) { this.invitationService = invitationService; }
 
-    @GetMapping
-    public ResponseEntity<List<Invitation>> list(@AuthenticationPrincipal ActorPrincipal actor) {
-        return ResponseEntity.ok(invitationService.getInvitationsList(actor.getSubjectId()));
+    private final InvitationService invitationService;
+
+    public InvitationController(InvitationService invitationService) {
+        this.invitationService = invitationService;
     }
 
-    @GetMapping("/{invId}")
-    public ResponseEntity<Invitation> details(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long invId) {
-        Invitation invitation = invitationService.getInvitationDetails(actor.getSubjectId(), invId);
-        if (invitation == null) return ResponseEntity.notFound().build();
-        return ResponseEntity.ok(invitation);
+    @GetMapping
+    public List<InvitationView> list(@AuthenticationPrincipal ActorPrincipal actor) {
+        return invitationService.getInvitations(actor.getSubjectId());
+    }
+
+    @GetMapping("/{invitationId}")
+    public InvitationView details(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long invitationId) {
+        return invitationService.getInvitationDetails(actor.getSubjectId(), invitationId);
     }
 
     @PostMapping("/invite/{inviteeId}")
-    public ResponseEntity<Invitation> invite(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long inviteeId) {
-        return ResponseEntity.status(201).body(invitationService.inviteUser(actor.getSubjectId(), inviteeId));
+    public ResponseEntity<InvitationView> invite(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long inviteeId) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(invitationService.inviteUser(actor.getSubjectId(), inviteeId));
     }
 
-    @PostMapping("/{invId}/accept")
-    public ResponseEntity<Void> accept(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long invId) {
-        invitationService.acceptInvitation(actor.getSubjectId(), invId);
+    @PostMapping("/{invitationId}/accept")
+    public ResponseEntity<Void> accept(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long invitationId) {
+        invitationService.acceptInvitation(actor.getSubjectId(), invitationId);
         return ResponseEntity.noContent().build();
     }
 
-    @PostMapping("/{invId}/reject")
-    public ResponseEntity<Void> reject(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long invId) {
-        invitationService.rejectInvitation(actor.getSubjectId(), invId);
+    @PostMapping("/{invitationId}/reject")
+    public ResponseEntity<Void> reject(@AuthenticationPrincipal ActorPrincipal actor, @PathVariable Long invitationId) {
+        invitationService.rejectInvitation(actor.getSubjectId(), invitationId);
         return ResponseEntity.noContent().build();
     }
 }

@@ -27,15 +27,15 @@ class StaticFrontendSecurityTest {
         mockMvc.perform(get("/index.html"))
         .andExpect(status().isOk())
         .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
-        .andExpect(content().string(containsString("Explore")));
+        .andExpect(content().string(containsString("hackhub")));
         
         mockMvc.perform(get("/app.css"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("site-shell")));
+                .andExpect(content().string(containsString(".rail")));
 
         mockMvc.perform(get("/app.js"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("loadHackathons")));
+                .andExpect(content().string(containsString("renderExplore")));
     }
 
     @Test

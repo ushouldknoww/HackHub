@@ -8,21 +8,19 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface InvitationRepository extends JpaRepository<Invitation, Long> {
 
     @Query("SELECT COUNT(i) > 0 FROM Invitation i WHERE i.team = :teamId AND i.invitee = :inviteeId AND i.status = :status")
-    boolean existsPendingByTeamIdAndInviteeId(@Param("teamId") Long teamId,
-                                              @Param("inviteeId") Long inviteeId,
-                                              @Param("status") InvitationStatus status);
+    boolean existsByTeamIdAndInviteeIdAndStatus(@Param("teamId") Long teamId,
+                                                @Param("inviteeId") Long inviteeId,
+                                                @Param("status") InvitationStatus status);
 
-    @Query("SELECT i FROM Invitation i WHERE i.id = :id AND i.invitee = :inviteeId AND i.status = :status")
-    Invitation findByIdAndInviteeIdAndStatus(@Param("id") Long id, @Param("inviteeId") Long inviteeId, @Param("status") InvitationStatus status);
-
-    @Query("SELECT i FROM Invitation i WHERE i.invitee = :userId")
-    List<Invitation> findByInviteeId(@Param("userId") Long userId);
+    @Query("SELECT i FROM Invitation i WHERE i.invitee = :inviteeId ORDER BY i.id DESC")
+    List<Invitation> findByInviteeId(@Param("inviteeId") Long inviteeId);
 
     @Query("SELECT i FROM Invitation i WHERE i.id = :id AND i.invitee = :inviteeId")
-    Invitation getByIdAndInviteeId(@Param("id") Long id, @Param("inviteeId") Long inviteeId);
+    Optional<Invitation> findByIdAndInviteeId(@Param("id") Long id, @Param("inviteeId") Long inviteeId);
 }

@@ -1,19 +1,23 @@
 package it.unicam.hackhub.service;
 
+import it.unicam.hackhub.exception.DomainException;
+import it.unicam.hackhub.exception.ForbiddenOperationException;
+import it.unicam.hackhub.exception.NotFoundException;
+import it.unicam.hackhub.model.Hackathon;
 import it.unicam.hackhub.model.ParticipatingTeam;
 import it.unicam.hackhub.model.Team;
 import it.unicam.hackhub.model.dto.requestdto.RegisterTeamDTO;
-import it.unicam.hackhub.model.enums.HackathonStatus;
+import it.unicam.hackhub.model.dto.response.ParticipatingTeamView;
+import it.unicam.hackhub.model.valueobjs.Email;
 import it.unicam.hackhub.repository.HackathonRepository;
 import it.unicam.hackhub.repository.ParticipatingTeamRepository;
+import it.unicam.hackhub.repository.SubmissionRepository;
 import it.unicam.hackhub.repository.TeamRepository;
-import it.unicam.hackhub.utils.DomainException;
-import it.unicam.hackhub.validators.ParticipatingTeamValidator;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.List;
 
 @Service
 public class ParticipatingTeamService {
@@ -21,55 +25,59 @@ public class ParticipatingTeamService {
     private final TeamRepository teamRepository;
     private final HackathonRepository hackathonRepository;
     private final ParticipatingTeamRepository participatingTeamRepository;
-    private final ParticipatingTeamValidator validator;
+    private final SubmissionRepository submissionRepository;
+    private final Clock clock;
 
-    public ParticipatingTeamService(TeamRepository teamRepository, 
-                                    HackathonRepository hackathonRepository, 
-                                    ParticipatingTeamRepository participatingTeamRepository, 
-                                    ParticipatingTeamValidator validator) {
+    public ParticipatingTeamService(TeamRepository teamRepository,
+                                    HackathonRepository hackathonRepository,
+                                    ParticipatingTeamRepository participatingTeamRepository,
+                                    SubmissionRepository submissionRepository,
+                                    Clock clock) {
         this.teamRepository = teamRepository;
         this.hackathonRepository = hackathonRepository;
         this.participatingTeamRepository = participatingTeamRepository;
-        this.validator = validator;
+        this.submissionRepository = submissionRepository;
+        this.clock = clock;
     }
 
+    /** Registers the caller's team; the current members are snapshotted as the team's active members. */
     @Transactional
-    public void registerTeamToHackathon(Long userId, Long hackathonId, RegisterTeamDTO registerTeamDTO) {
-        validator.validate(registerTeamDTO);
+    public ParticipatingTeamView registerTeamToHackathon(Long userId, Long hackathonId, RegisterTeamDTO dto) {
+        Team team = teamRepository.findByLeaderId(userId)
+                .orElseThrow(() -> new ForbiddenOperationException("Only a team leader can register the team"));
+        Hackathon hackathon = hackathonRepository.require(hackathonId);
 
-        Team team = teamRepository.findByLeaderId(userId);
-        if (team == null) {
-            throw new DomainException("Utente non autorizzato: non sei il leader di alcun team");
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (!hackathon.acceptsRegistrationsAt(now)) {
+            throw new DomainException("Registration for this hackathon is not open");
         }
-
-        HackathonStatus hackathonStatus = hackathonRepository.findStatusByHackathonId(hackathonId);
-        if (hackathonStatus != HackathonStatus.IN_REGISTRATION) {
-            throw new DomainException("Le iscrizioni per questo hackathon non sono aperte");
-        }
-
         if (participatingTeamRepository.existsByHackathonIdAndTeamId(hackathonId, team.getId())) {
-            throw new DomainException("Il team è già iscritto a questo hackathon");
+            throw new DomainException("The team is already registered for this hackathon");
         }
-
-        int maxTeamSize = hackathonRepository.findMaxTeamSizeByHackathonId(hackathonId);
-        int teamSize = team.getTeamSize();
-
-        if (teamSize > maxTeamSize || teamSize < 1) {
-            throw new DomainException("La dimensione del team non rispetta i limiti dell'hackathon");
+        if (team.getTeamSize() > hackathon.getMaxTeamSize()) {
+            throw new DomainException("The team has more members than this hackathon allows ("
+                    + hackathon.getMaxTeamSize() + ")");
         }
-
-        List<Long> membersSnapshot = team.getMemberIdsSnapshot();
 
         ParticipatingTeam participatingTeam = new ParticipatingTeam(
                 hackathonId,
                 team.getId(),
-                membersSnapshot,
-                registerTeamDTO.getContactEmail(),
-                registerTeamDTO.getPayoutMethod(),
-                registerTeamDTO.getPayoutRef(),
-                LocalDateTime.now()
+                team.getMemberIdsSnapshot(),
+                new Email(dto.getContactEmail()).getValue(),
+                dto.getPayoutMethod(),
+                dto.getPayoutRef().trim(),
+                now
         );
+        return ParticipatingTeamView.from(participatingTeamRepository.save(participatingTeam), false);
+    }
 
-        participatingTeamRepository.save(participatingTeam);
+    /** The caller's registration to this hackathon, if one of their teams is taking part. */
+    @Transactional(readOnly = true)
+    public ParticipatingTeamView getMyParticipation(Long userId, Long hackathonId) {
+        ParticipatingTeam participatingTeam = participatingTeamRepository
+                .findByHackathonIdAndActiveMemberId(hackathonId, userId)
+                .orElseThrow(() -> new NotFoundException("You are not taking part in this hackathon"));
+        return ParticipatingTeamView.from(participatingTeam,
+                submissionRepository.existsByParticipatingTeamId(participatingTeam.getId()));
     }
 }

@@ -1,5 +1,6 @@
 package it.unicam.hackhub.model;
 
+import it.unicam.hackhub.exception.DomainException;
 import it.unicam.hackhub.model.enums.InvitationStatus;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
@@ -32,23 +33,19 @@ public class Invitation {
         this.status = InvitationStatus.PENDING;
     }
 
-    public Long getTeamId() {
-        return this.team;
-    }
-
     public void accept() {
-        if (this.status == InvitationStatus.PENDING) {
-            this.status = InvitationStatus.ACCEPTED;
-        } else {
-            throw new IllegalStateException("Impossibile accettare: l'invito non è in attesa.");
-        }
+        requirePending();
+        this.status = InvitationStatus.ACCEPTED;
     }
 
     public void reject() {
-        if (this.status == InvitationStatus.PENDING) {
-            this.status = InvitationStatus.REJECTED;
-        } else {
-            throw new IllegalStateException("Impossibile rifiutare: l'invito non è in attesa.");
+        requirePending();
+        this.status = InvitationStatus.REJECTED;
+    }
+
+    private void requirePending() {
+        if (this.status != InvitationStatus.PENDING) {
+            throw new DomainException("The invitation is no longer pending");
         }
     }
 }

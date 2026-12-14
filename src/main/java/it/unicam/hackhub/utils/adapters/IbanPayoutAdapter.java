@@ -2,13 +2,21 @@ package it.unicam.hackhub.utils.adapters;
 
 import it.unicam.hackhub.model.dto.requestdto.PaymentResult;
 import it.unicam.hackhub.model.enums.PayoutMethod;
-import org.springframework.stereotype.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+
+import java.math.BigDecimal;
+import java.util.Locale;
 import java.util.UUID;
 
+/** Simulated SEPA transfer for local development: no money is moved. */
 @Component
-@Profile("local") // <-- Fondamentale: permette a Spring di rilevarlo
+@Profile("local")
 public class IbanPayoutAdapter implements IPayoutAdapter {
+
+    private static final Logger log = LoggerFactory.getLogger(IbanPayoutAdapter.class);
 
     @Override
     public PayoutMethod supports() {
@@ -16,12 +24,11 @@ public class IbanPayoutAdapter implements IPayoutAdapter {
     }
 
     @Override
-    public PaymentResult transfer(double amount, String destination) {
+    public PaymentResult transfer(BigDecimal amount, String destination) {
         if (destination == null || destination.isBlank()) {
-            return PaymentResult.fail("IBAN di destinazione mancante o non valido");
+            return PaymentResult.fail("Destination IBAN is missing");
         }
-        System.out.println("[SIMULAZIONE API BANCA] Esecuzione bonifico SEPA di " + amount + "€ verso l'IBAN: " + destination);
-        String providerRef = "TRX-IBAN-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        return PaymentResult.ok(providerRef);
+        log.info("[SIMULATED] SEPA transfer of {} EUR to IBAN {}", amount, IPayoutAdapter.mask(destination));
+        return PaymentResult.ok("TRX-IBAN-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT));
     }
 }

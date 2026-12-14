@@ -6,13 +6,14 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Optional;
+
 @Repository
 public interface UserRepository extends JpaRepository<User, Long> {
 
-    // Navighiamo dentro l'Embeddable 'username' per cercare la stringa 'value'
+    /** Usernames are stored normalized (trimmed, lower case); pass a normalized value. */
     @Query("SELECT u FROM User u WHERE u.username.value = :username")
-    User findByUsername(@Param("username") String usernameString);
+    Optional<User> findByUsername(@Param("username") String normalizedUsername);
 
     boolean existsByEmailIgnoreCase(String email);
-    
 }

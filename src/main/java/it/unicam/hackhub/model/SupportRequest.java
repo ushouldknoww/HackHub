@@ -81,7 +81,8 @@ public class SupportRequest {
             LocalDateTime startsAt,
             java.time.Duration duration,
             String eventId,
-            String meetingURL
+            String meetingURL,
+            LocalDateTime bookedAt
     ) {
         this.callBooking = new SupportCallBooking(
                 staffProfileId,
@@ -89,7 +90,7 @@ public class SupportRequest {
                 duration,
                 eventId,
                 meetingURL,
-                LocalDateTime.now()
+                bookedAt
         );
         this.status = SupportRequestStatus.CALL_SCHEDULED;
     }

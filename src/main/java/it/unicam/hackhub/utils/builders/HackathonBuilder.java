@@ -4,6 +4,7 @@ import it.unicam.hackhub.model.Hackathon;
 import it.unicam.hackhub.model.enums.RankingPolicy;
 import it.unicam.hackhub.model.valueobjs.Period;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -13,7 +14,7 @@ public class HackathonBuilder implements IHackathonBuilder {
     private String type;
     private String location;
     private boolean online;
-    private double prize;
+    private BigDecimal prize;
     private int maxTeamSize;
     private String regulation;
 
@@ -30,13 +31,12 @@ public class HackathonBuilder implements IHackathonBuilder {
         this.reset();
     }
 
-    @Override
-    public void reset() {
+    private void reset() {
         this.name = null;
         this.type = null;
         this.location = null;
         this.online = false;
-        this.prize = 0.0;
+        this.prize = BigDecimal.ZERO;
         this.maxTeamSize = 0;
         this.regulation = null;
         this.organizerId = null;
@@ -73,7 +73,7 @@ public class HackathonBuilder implements IHackathonBuilder {
     }
 
     @Override
-    public IHackathonBuilder buildPrize(double prize) {
+    public IHackathonBuilder buildPrize(BigDecimal prize) {
         this.prize = prize;
         return this;
     }

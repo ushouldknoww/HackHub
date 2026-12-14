@@ -27,7 +27,7 @@ public class Evaluation {
 
     public Evaluation(int score, String comment) {
         if (score < 0 || score > 10) {
-            throw new IllegalArgumentException("Score deve essere compreso tra 0 e 10");
+            throw new IllegalArgumentException("Score must be between 0 and 10");
         }
         this.score = score;
         this.comment = comment;
