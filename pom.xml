@@ -10,7 +10,7 @@
 	</parent>
 	<groupId>it.unicam</groupId>
 	<artifactId>hackhub</artifactId>
-	<version>0.0.1-SNAPSHOT</version>
+	<version>1.0.0</version>
 	<name>HackHub</name>
 	<description>Hackathon management platform with team registration, submissions, evaluations and ranking.</description>
 	<licenses>
