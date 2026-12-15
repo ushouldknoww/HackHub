@@ -341,7 +341,7 @@ Teams can register only while the event is `IN_REGISTRATION` **and** the current
 
 The repository also includes the Visual Paradigm project used to model the system. It is provided as a design reference for reviewers and is **not required** to compile or run the application.
 
-- **Model file:** [`HackHub.vpp`](HackHub.vpp) 
+- **Model file:** [`docs/uml/HackHub.vpp`](docs/uml/HackHub.vpp) 
 - **Tool:** Visual Paradigm
 - **Purpose:** provides the UML design artifacts associated with the HackHub implementation.
 
